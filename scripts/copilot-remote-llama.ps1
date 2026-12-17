@@ -3,7 +3,8 @@
 .SYNOPSIS
     Starts a separate Copilot BYOK session against the Spark on a trusted LAN.
 .DESCRIPTION
-    Run on the desktop after starting the 64K, 128K, or baseline 256K profile with -Lan on the Spark.
+    Run on the desktop after starting the 64K, 128K, or 256K profile with -Lan on the Spark.
+    The 256K profile supports the baseline and the n-gram experiment.
     Load the same QWEN_LAN_API_KEY on this desktop. Supply the Spark run
     directory as seen over the share, without first running any inference
     against this fresh server. The LAN uses authenticated but unencrypted HTTP.
@@ -26,11 +27,12 @@ if (-not (Test-Path -LiteralPath $runPath -PathType Leaf)) {
     throw 'Pass the exact run directory printed by the Spark launcher, as seen over the share. Do not create a directory.'
 }
 $server = Get-Content -LiteralPath $runPath -Raw | ConvertFrom-Json
-$expectedKv, $expectedSpeculation = if ($server.context_tokens -eq 262144) { 'q4_0', 'none' } else { 'q8_0', 'draft-mtp' }
+$expectedKv = if ($server.context_tokens -eq 262144) { 'q4_0' } else { 'q8_0' }
+$allowedSpeculation = if ($server.context_tokens -eq 262144) { 'none', 'ngram-mod' } else { 'draft-mtp' }
 if ($server.machine -eq $env:COMPUTERNAME -or -not $server.server_pid -or -not $server.lan -or $server.trace_backends -or
     $server.context_tokens -notin 65536, 131072, 262144 -or $server.kv_type -ne $expectedKv -or
-    $server.speculation -ne $expectedSpeculation -or $server.micro_batch_size -ne 256 -or -not $server.gpu_token_embeddings_requested) {
-    throw 'Use a fresh 64K, 128K, or baseline 256K llama.cpp -Lan run directory from the Spark with the benchmark tuning.'
+    $server.speculation -notin $allowedSpeculation -or $server.micro_batch_size -ne 256 -or -not $server.gpu_token_embeddings_requested) {
+    throw 'Use a fresh 64K, 128K, or 256K (baseline or n-gram) llama.cpp -Lan run directory from the Spark with the benchmark tuning.'
 }
 $baseUri = [uri]$server.base_url
 if (-not $baseUri.IsAbsoluteUri -or $baseUri.Scheme -ne 'http' -or $baseUri.HostNameType -ne 'IPv4' -or

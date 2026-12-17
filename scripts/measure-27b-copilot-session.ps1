@@ -86,6 +86,7 @@ $histograms = @(Get-ChildItem -LiteralPath $ClientRunDirectory -Filter 'copilot-
 })
 $summary = [ordered]@{
     context_tokens = $run.context_tokens
+    speculation = $server.speculation
     copilot_exit_code = $run.copilot_exit_code
     server_requests = $results
     client_first_chunk_histograms = $histograms
