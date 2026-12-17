@@ -51,10 +51,11 @@ $stderr = Join-Path $runDir 'server.stderr.log'
 $setupLog = Join-Path $runDir 'setup.log'
 $runPath = Join-Path $runDir 'run.json'
 $baseUrl = "http://127.0.0.1:$Port"
+$logVerbosity = if ($TraceBackends) { '5' } else { '4' }
 $serverArgs = @('-m', ('"{0}"' -f $model), '-c', $contextLength, '-ngl', '99', '-fa', 'on',
     '-ctk', 'q8_0', '-ctv', 'q8_0', '-b', '512', '-ub', '256', '-np', '1', '--no-mmap',
     '--spec-type', 'draft-mtp', '--spec-draft-n-max', '3', '--spec-draft-backend-sampling',
-    '-ctkd', 'q8_0', '-ctvd', 'q8_0', '--jinja', '--host', '127.0.0.1', '--port', $Port, '--log-verbosity', '4')
+    '-ctkd', 'q8_0', '-ctvd', 'q8_0', '--jinja', '--host', '127.0.0.1', '--port', $Port, '--log-verbosity', $logVerbosity)
 $run = [ordered]@{
     machine = $env:COMPUTERNAME
     started_at = (Get-Date).ToString('o')
