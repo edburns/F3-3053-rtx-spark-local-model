@@ -38,15 +38,19 @@ foreach ($line in [Text.Encoding]::UTF8.GetString($buffer) -split '\r?\n') {
     if ($line -notmatch '\btask (?<id>\d+) \| (?<detail>.*)$') { continue }
     $id = $Matches.id
     $detail = $Matches.detail
-    if ($detail -match '^new prompt,.*?\btask\.n_tokens = (\d+)') {
-        $requests[$id] = [ordered]@{ task_id = [int]$id; prompt_tokens = [int]$Matches[1] }
-    } elseif ($requests.Contains($id)) {
-        $request = $requests[$id]
-        if ($detail -match '^prompt eval time =\s*([\d.]+) ms /\s*(\d+) tokens.*?([\d.]+) tokens per second') {
+    if ($detail -notmatch '^(?<phase>new prompt,.*?\btask\.n_tokens|prompt eval time|\s*eval time)\s*=\s*(?<value>.*)$') { continue }
+    $phase = $Matches.phase.Trim()
+    $value = $Matches.value
+    if (-not $requests.Contains($id)) { $requests[$id] = [ordered]@{ task_id = [int]$id; prompt_tokens = $null } }
+    $request = $requests[$id]
+    if ($phase -like 'new prompt,*') {
+        if ($value -match '^(\d+)') { $request.prompt_tokens = [int]$Matches[1] }
+    } elseif ($value -match '^([\d.]+) ms /\s*(\d+) tokens.*?([\d.]+) tokens per second') {
+        if ($phase -eq 'prompt eval time') {
             $request.prefill_ms = [double]$Matches[1]
             $request.new_prompt_tokens = [int]$Matches[2]
             $request.prefill_tps = [double]$Matches[3]
-        } elseif ($detail -match '^\s*eval time =\s*([\d.]+) ms /\s*(\d+) tokens.*?([\d.]+) tokens per second') {
+        } else {
             $request.generation_ms = [double]$Matches[1]
             $request.generated_tokens = [int]$Matches[2]
             $request.generation_tps = [double]$Matches[3]
@@ -54,7 +58,7 @@ foreach ($line in [Text.Encoding]::UTF8.GetString($buffer) -split '\r?\n') {
     }
 }
 $results = @(foreach ($request in $requests.Values) {
-    $request.reused_prompt_tokens = if ($null -ne $request.new_prompt_tokens -and
+    $request.reused_prompt_tokens = if ($null -ne $request.prompt_tokens -and $null -ne $request.new_prompt_tokens -and
         $request.new_prompt_tokens -le $request.prompt_tokens) {
         $request.prompt_tokens - $request.new_prompt_tokens
     }
@@ -69,8 +73,8 @@ $histograms = @(Get-ChildItem -LiteralPath $ClientRunDirectory -Filter 'copilot-
         $metric = ConvertFrom-Json -AsHashtable -InputObject $line
         if ($metric.name -ne $timingName -or $metric.unit -ne 's') { continue }
         foreach ($point in $metric.dataPoints) {
-            if ($point.attributes['server.address'] -ne '127.0.0.1' -or
-                $point.attributes['server.port'] -ne $run.local_port -or $point.value.count -le 0) { continue }
+            if ($point.attributes['server.address'] -ne $run.server_host -or
+                $point.attributes['server.port'] -ne $run.server_port -or $point.value.count -le 0) { continue }
             [pscustomobject]@{
                 samples = [long]$point.value.count
                 mean_seconds = if ($null -ne $point.value.sum) { [double]$point.value.sum / [long]$point.value.count }

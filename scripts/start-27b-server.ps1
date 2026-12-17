@@ -5,7 +5,8 @@
 .DESCRIPTION
     Run on the RTX Spark on wall power, with Ollama stopped. This uses the
     installed Ollama binaries and weights, but does not run Ollama. The
-    server binds to loopback only. Logs and run.json are saved in a new
+    server binds to loopback unless a trusted LAN IPv4 address is supplied.
+    Logs and run.json are saved in a new
     directory under %LOCALAPPDATA%\Qwen27bBench by default.
 .EXAMPLE
     .\scripts\start-27b-server.ps1 -ContextLength 262144
@@ -22,11 +23,26 @@ param(
     [switch]$GpuTokenEmbeddings,
     [ValidateSet(64, 128, 256)][int]$MicroBatchSize = 256,
     [ValidateSet('none', 'draft-mtp', 'ngram-mod')][string]$Speculation,
-    [ValidateSet('qwen3.6:27b')][string]$ModelAlias
+    [string]$ListenAddress = '127.0.0.1'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+$lan = $ListenAddress -ne '127.0.0.1'
+$headers = @{}
+if ($lan) {
+    $ip = $null
+    if (-not [ipaddress]::TryParse($ListenAddress, [ref]$ip) -or $ip.ToString() -ne $ListenAddress -or
+        $ListenAddress -notmatch '^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)' -or
+        -not (Get-NetIPAddress -IPAddress $ListenAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+        throw 'Specify a private IPv4 address assigned to this machine.'
+    }
+    if ($TraceBackends) { throw 'LAN mode requires tracing off.' }
+    if ($env:QWEN_LAN_API_KEY -cnotmatch '^[A-Za-z0-9_-]{24,128}$') {
+        throw 'Set QWEN_LAN_API_KEY to a shared 24-128 character secret (letters, digits, hyphens or underscores).'
+    }
+    $headers.Authorization = "Bearer $env:QWEN_LAN_API_KEY"
+}
 $profile = '{0}K' -f ($ContextLength / 1024)
 $kvType = if ($profile -eq '256K') { 'q4_0' } else { 'q8_0' }
 if (-not $Speculation) { $Speculation = if ($profile -eq '256K') { 'none' } else { 'draft-mtp' } }
@@ -58,13 +74,13 @@ $stdout = Join-Path $runDir 'server.stdout.log'
 $stderr = Join-Path $runDir 'server.stderr.log'
 $setupLog = Join-Path $runDir 'setup.log'
 $runPath = Join-Path $runDir 'run.json'
-$baseUrl = "http://127.0.0.1:$Port"
-$logVerbosity = if ($TraceBackends) { '5' } else { '4' }
+$baseUrl = "http://${ListenAddress}:$Port"
+$logVerbosity = if ($lan) { '3' } elseif ($TraceBackends) { '5' } else { '4' }
 $serverArgs = @('-m', ('"{0}"' -f $model), '-c', $contextLength, '-ngl', '99', '-fa', 'on',
     '-ctk', $kvType, '-ctv', $kvType, '-b', '512', '-ub', $MicroBatchSize, '-np', '1', '--no-mmap',
-    '--jinja', '--host', '127.0.0.1', '--port', $Port, '--log-verbosity', $logVerbosity)
+    '--jinja', '--host', $ListenAddress, '--port', $Port, '--log-verbosity', $logVerbosity)
 $serverArgs += @('--spec-type', $Speculation)
-if ($ModelAlias) { $serverArgs += @('--alias', $ModelAlias) }
+if ($lan) { $serverArgs += @('--alias', 'qwen3.6:27b', '--no-webui') }
 if ($Speculation -eq 'draft-mtp') {
     $serverArgs += @('--spec-draft-n-max', '3', '--spec-draft-backend-sampling',
         '-ctkd', 'q8_0', '-ctvd', 'q8_0')
@@ -79,6 +95,7 @@ $run = [ordered]@{
     started_at = (Get-Date).ToString('o')
     model = 'qwen3.6:27b Q4_K_M'
     base_url = $baseUrl
+    lan = $lan
     context_tokens = $contextLength
     trace_backends = $TraceBackends.IsPresent
     gpu_token_embeddings_requested = $cudaEmbeddings
@@ -97,6 +114,7 @@ $ready = $false
 $previousPath = $env:PATH
 $previousBackend = $env:GGML_BACKEND_PATH
 $previousSchedulerDebug = $env:GGML_SCHED_DEBUG
+$previousApiKey = $env:LLAMA_API_KEY
 try {
     $os = Get-CimInstance Win32_OperatingSystem
     "Windows visible/free RAM (GiB): {0:N2}/{1:N2}" -f ($os.TotalVisibleMemorySize / 1MB), ($os.FreePhysicalMemory / 1MB) |
@@ -115,14 +133,16 @@ try {
     }
 
     if ($TraceBackends) { $env:GGML_SCHED_DEBUG = '2' }
+    if ($lan) { $env:LLAMA_API_KEY = $env:QWEN_LAN_API_KEY }
     $proc = Start-Process -FilePath $server -ArgumentList $serverArgs -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $env:LLAMA_API_KEY = $previousApiKey
     $deadline = (Get-Date).AddSeconds($StartupTimeoutSec)
     $healthState = 'No response'
     while ((Get-Date) -lt $deadline) {
         if ($proc.HasExited) { throw "llama-server exited with code $($proc.ExitCode)." }
         try {
-            $health = Invoke-RestMethod "$baseUrl/health" -TimeoutSec 2
+            $health = Invoke-RestMethod "$baseUrl/health" -TimeoutSec 2 -NoProxy -Headers $headers -MaximumRedirection 0
             $healthState = $health.status
         } catch {
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -ne 503) { throw }
@@ -132,10 +152,15 @@ try {
         Start-Sleep -Seconds 1
     }
     if ($healthState -ne 'ok') { throw "Server not ready after $StartupTimeoutSec seconds. Last health check: $healthState" }
-    if (-not (Get-NetTCPConnection -LocalPort $Port -State Listen -OwningProcess $proc.Id -ErrorAction SilentlyContinue)) {
+    if (-not (Get-NetTCPConnection -LocalAddress $ListenAddress -LocalPort $Port -State Listen -OwningProcess $proc.Id -ErrorAction SilentlyContinue)) {
         throw "The responding server is not the llama-server process started by this run."
     }
-    $props = Invoke-RestMethod "$baseUrl/props" -TimeoutSec 5
+    if ($lan) {
+        $unauthorized = Invoke-WebRequest "$baseUrl/v1/chat/completions" -Method Post `
+            -ContentType 'application/json' -Body '{}' -TimeoutSec 5 -NoProxy -MaximumRedirection 0 -SkipHttpErrorCheck
+        if ($unauthorized.StatusCode -ne 401) { throw 'LAN authentication check failed: the model endpoint did not reject an unauthenticated request.' }
+    }
+    $props = Invoke-RestMethod "$baseUrl/props" -TimeoutSec 5 -NoProxy -Headers $headers -MaximumRedirection 0
     if ($props.default_generation_settings.n_ctx -ne $contextLength) {
         throw "Expected $contextLength context tokens; server reported $($props.default_generation_settings.n_ctx)."
     }
@@ -150,9 +175,14 @@ try {
     $run | ConvertTo-Json | Set-Content -LiteralPath $runPath
     $ready = $true
     Write-Host "Ready: $contextLength tokens, $($run.gpu_offload) (PID $($proc.Id))."
-    $scriptName = if ($TraceBackends) { 'measure-27b-backends.ps1' } else { 'measure-27b-context.ps1' }
-    $benchmark = (Join-Path $PSScriptRoot $scriptName).Replace("'", "''")
-    Write-Host "Eval: & '$benchmark' -RunDirectory '$($runDir.Replace("'", "''"))'"
+    if ($lan) {
+        Write-Host "Trusted LAN endpoint: $baseUrl"
+        Write-Host 'Use copilot-remote-llama.ps1 on the desktop with this shared run directory. Do not warm the server first.'
+    } else {
+        $scriptName = if ($TraceBackends) { 'measure-27b-backends.ps1' } else { 'measure-27b-context.ps1' }
+        $benchmark = (Join-Path $PSScriptRoot $scriptName).Replace("'", "''")
+        Write-Host "Eval: & '$benchmark' -RunDirectory '$($runDir.Replace("'", "''"))'"
+    }
     Write-Host "When finished: Stop-Process -Id $($proc.Id)"
 } catch {
     $_.Exception.Message | Add-Content -LiteralPath $setupLog
@@ -161,5 +191,6 @@ try {
     $env:PATH = $previousPath
     $env:GGML_BACKEND_PATH = $previousBackend
     $env:GGML_SCHED_DEBUG = $previousSchedulerDebug
+    $env:LLAMA_API_KEY = $previousApiKey
     if (-not $ready -and $proc -and -not $proc.HasExited) { $proc.Kill() }
 }

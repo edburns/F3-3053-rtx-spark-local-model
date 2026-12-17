@@ -1,18 +1,17 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Starts a separate Copilot BYOK session through the Spark's SSH tunnel.
+    Starts a separate Copilot BYOK session against the Spark on a trusted LAN.
 .DESCRIPTION
     Run on the desktop after start-27b-64k-llama.ps1 -Lan on the Spark.
-    Keep the printed SSH command running in a separate terminal. Supply the
-    Spark run directory as seen over the share, without first running any
-    inference against this fresh server. Copilot performance metrics are
-    written to a local file, not to an OTLP collector.
+    Load the same QWEN_LAN_API_KEY on this desktop. Supply the Spark run
+    directory as seen over the share, without first running any inference
+    against this fresh server. The LAN uses authenticated but unencrypted HTTP.
+    Copilot performance metrics are written to a local file, not to a collector.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ServerRunDirectory,
-    [ValidateRange(1, 65535)][int]$LocalPort = 18080,
     [string]$CopilotPath,
     [string]$LogRoot = (Join-Path $env:LOCALAPPDATA 'Qwen27bBench\copilot')
 )
@@ -23,32 +22,42 @@ if (-not $CopilotPath) {
 }
 $serverDir = (Get-Item -LiteralPath $ServerRunDirectory).FullName
 $server = Get-Content -LiteralPath (Join-Path $serverDir 'run.json') -Raw | ConvertFrom-Json
-if ($server.machine -eq $env:COMPUTERNAME -or -not $server.server_pid -or $server.trace_backends -or
+if ($server.machine -eq $env:COMPUTERNAME -or -not $server.server_pid -or -not $server.lan -or $server.trace_backends -or
     $server.context_tokens -ne 65536 -or $server.kv_type -ne 'q8_0' -or
     $server.speculation -ne 'draft-mtp' -or $server.micro_batch_size -ne 256 -or -not $server.gpu_token_embeddings_requested) {
-    throw 'Use a fresh, untraced 64K llama.cpp run directory from the Spark with the benchmark tuning.'
+    throw 'Use a fresh 64K llama.cpp -Lan run directory from the Spark with the benchmark tuning.'
 }
-$sshProcesses = @(Get-Process -Name ssh -ErrorAction SilentlyContinue)
-if (-not (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $LocalPort -State Listen -ErrorAction SilentlyContinue |
-    Where-Object { $_.OwningProcess -in $sshProcesses.Id })) {
-    throw "No SSH tunnel found at 127.0.0.1:$LocalPort. Start the printed SSH command in a separate desktop terminal."
+$baseUri = [uri]$server.base_url
+if (-not $baseUri.IsAbsoluteUri -or $baseUri.Scheme -ne 'http' -or $baseUri.HostNameType -ne 'IPv4' -or
+    $baseUri.Host -notmatch '^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)' -or
+    $baseUri.UserInfo -or $baseUri.PathAndQuery -ne '/' -or $baseUri.Fragment) {
+    throw 'The server run must advertise a private LAN IPv4 HTTP endpoint.'
 }
-
-$baseUrl = "http://127.0.0.1:$LocalPort"
-$props = Invoke-RestMethod "$baseUrl/props" -TimeoutSec 5 -NoProxy
+$key = $env:QWEN_LAN_API_KEY
+if ($key -cnotmatch '^[A-Za-z0-9_-]{24,128}$') { throw 'Set QWEN_LAN_API_KEY to the same secret used on the Spark.' }
+$headers = @{ Authorization = "Bearer $key" }
+$baseUrl = $baseUri.GetLeftPart([UriPartial]::Authority)
+try {
+    $props = Invoke-RestMethod "$baseUrl/props" -TimeoutSec 5 -NoProxy -Headers $headers -MaximumRedirection 0
+} catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+    if ([int]$_.Exception.Response.StatusCode -eq 401) {
+        throw "The Spark rejected the LAN API key (HTTP 401). Use the same QWEN_LAN_API_KEY on both machines."
+    }
+    throw
+}
 $modelArgIndex = [array]::IndexOf($server.arguments, '-m')
 $modelFile = if ($modelArgIndex -ge 0) { Split-Path -Leaf $server.arguments[$modelArgIndex + 1].Trim('"') }
 if ($props.default_generation_settings.n_ctx -ne $server.context_tokens -or -not $modelFile -or -not $props.model_path -or
     (Split-Path -Leaf $props.model_path) -ne $modelFile) {
-    throw "The tunneled model or context does not match $serverDir."
+    throw "The LAN model or context does not match $serverDir."
 }
-$models = @((Invoke-RestMethod "$baseUrl/v1/models" -TimeoutSec 5 -NoProxy).data)
+$models = @((Invoke-RestMethod "$baseUrl/v1/models" -TimeoutSec 5 -NoProxy -Headers $headers -MaximumRedirection 0).data)
 if ($models.Count -ne 1 -or $models[0].id -ne 'qwen3.6:27b') {
     throw 'Expected the qwen3.6:27b LAN alias. Start the Spark launcher with -Lan.'
 }
 
 $serverLog = Join-Path $serverDir 'server.stderr.log'
-if (Select-String -LiteralPath $serverLog -Pattern '\btask \d+ \| new prompt,' -Quiet) {
+if (Select-String -LiteralPath $serverLog -Pattern '\btask \d+ \| (?:new prompt,|prompt (?:processing,|eval time =))' -Quiet) {
     throw 'This server has already processed an inference request. Restart it before measuring a cold Copilot turn.'
 }
 $clientDir = (New-Item -ItemType Directory -Path (Join-Path $LogRoot (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) -Force).FullName
@@ -58,7 +67,8 @@ $clientRun = [ordered]@{
     server_run_directory = $serverDir
     server_pid = $server.server_pid
     context_tokens = $server.context_tokens
-    local_port = $LocalPort
+    server_host = $baseUri.Host
+    server_port = $baseUri.Port
     log_start_offset = (Get-Item -LiteralPath $serverLog).Length
     started_at = (Get-Date).ToString('o')
 }
@@ -69,7 +79,7 @@ $envOverrides = @{
     COPILOT_PROVIDER_TYPE = 'openai'
     COPILOT_PROVIDER_WIRE_API = 'completions'
     COPILOT_PROVIDER_TRANSPORT = 'http'
-    COPILOT_PROVIDER_API_KEY = $null
+    COPILOT_PROVIDER_API_KEY = $key
     COPILOT_PROVIDER_API_KEY_COMMAND = $null
     COPILOT_PROVIDER_BEARER_TOKEN = $null
     COPILOT_PROVIDER_HEADERS = $null
@@ -84,7 +94,8 @@ $envOverrides = @{
     COPILOT_OTEL_FILE_EXPORTER_PATH = $metricsPath
     OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT = $null
     OTEL_SDK_DISABLED = $null
-    NO_PROXY = '127.0.0.1,localhost'
+    NO_PROXY = $baseUri.Host
+    QWEN_LAN_API_KEY = $null
 }
 $previousEnv = @{}
 $exitCode = 1
@@ -97,7 +108,7 @@ try {
         $previousEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $envOverrides[$name], 'Process')
     }
-    & $CopilotPath --disable-builtin-mcps
+    & $CopilotPath --disable-builtin-mcps --secret-env-vars=COPILOT_PROVIDER_API_KEY
     $exitCode = $LASTEXITCODE
 } finally {
     foreach ($name in $previousEnv.Keys) {
