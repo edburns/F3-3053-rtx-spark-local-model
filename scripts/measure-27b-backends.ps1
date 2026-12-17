@@ -3,7 +3,7 @@
 .SYNOPSIS
     Checks the scheduler's backend assignments for a short inference request.
 .DESCRIPTION
-    Start the 128K or 256K server with -TraceBackends first. Run this eval once
+    Start the llama.cpp server with -TraceBackends first. Run this eval once
     against the fresh server, before other requests can populate its graphs.
     This is a placement diagnostic, not a throughput benchmark.
 #>
@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $run = Get-Content -LiteralPath (Join-Path $RunDirectory 'run.json') -Raw | ConvertFrom-Json
 if (-not $run.trace_backends -or $run.machine -ne $env:COMPUTERNAME -or
     $run.base_url -notmatch '^http://127\.0\.0\.1:\d+$' -or -not $run.server_pid) {
-    throw 'Use the run directory from a traced 128K or 256K launch on this machine.'
+    throw 'Use the run directory from a traced llama.cpp launch on this machine.'
 }
 $port = ([uri]$run.base_url).Port
 if (-not (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -OwningProcess $run.server_pid -ErrorAction SilentlyContinue)) {

@@ -12,7 +12,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet(131072, 262144)][int]$ContextLength,
+    [Parameter(Mandatory)][ValidateSet(65536, 131072, 262144)][int]$ContextLength,
     [string]$OllamaDirectory = (Join-Path $env:LOCALAPPDATA 'Programs\Ollama'),
     [string]$ModelsDirectory = (Join-Path $HOME '.ollama\models'),
     [string]$LogRoot = (Join-Path $env:LOCALAPPDATA 'Qwen27bBench'),
@@ -24,10 +24,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$profile = if ($ContextLength -eq 262144) { '256K' } else { '128K' }
+$profile = '{0}K' -f ($ContextLength / 1024)
 $kvType = if ($profile -eq '256K') { 'q4_0' } else { 'q8_0' }
-$mtp = $profile -eq '128K'
-$cudaEmbeddings = $GpuTokenEmbeddings.IsPresent -or $profile -eq '256K'
+$mtp = $profile -ne '256K'
+$cudaEmbeddings = $GpuTokenEmbeddings.IsPresent -or $profile -ne '128K'
 $server = Join-Path $OllamaDirectory 'lib\ollama\llama-server.exe'
 $cudaDir = Join-Path $OllamaDirectory 'lib\ollama\cuda_v13'
 $cudaDll = Join-Path $cudaDir 'ggml-cuda.dll'

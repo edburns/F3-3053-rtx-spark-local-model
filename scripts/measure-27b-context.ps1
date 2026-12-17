@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Measures prompt processing and generation on the 128K or 256K server.
+    Measures prompt processing and generation on a 64K, 128K, or 256K server.
 .DESCRIPTION
     Use the run directory printed by the launcher. The script runs an
     unmeasured warmup, three identical generation trials by default, and a
@@ -20,14 +20,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $run = Get-Content -LiteralPath (Join-Path $RunDirectory 'run.json') -Raw | ConvertFrom-Json
 $baseUrl = $run.base_url
-if ($baseUrl -notmatch '^http://127\.0\.0\.1:\d+$' -or $run.context_tokens -notin 131072, 262144 -or
+if ($baseUrl -notmatch '^http://127\.0\.0\.1:\d+$' -or $run.context_tokens -notin 65536, 131072, 262144 -or
     $run.machine -ne $env:COMPUTERNAME -or -not $run.server_pid -or $run.trace_backends) {
-    throw 'Use the run directory from a successful untraced 128K or 256K launch on this machine.'
+    throw 'Use the run directory from a successful untraced llama.cpp launch on this machine.'
 }
-$profile = if ($run.context_tokens -eq 262144) { '256K' } else { '128K' }
-$lineCount = if ($profile -eq '256K') { 6100 } else { 3000 }
-$minLongTokens = if ($profile -eq '256K') { 190000 } else { 75000 }
-$maxLongTokens = if ($profile -eq '256K') { 250000 } else { 125000 }
+$profile = '{0}K' -f ($run.context_tokens / 1024)
+$lineCount, $minLongTokens, $maxLongTokens = switch ($run.context_tokens) {
+    65536  { 1500, 40000, 62500 }
+    131072 { 3000, 75000, 125000 }
+    262144 { 6100, 190000, 250000 }
+}
 $resultPath = Join-Path $RunDirectory ("benchmark-{0}.jsonl" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 
 function Write-Result($Result) {
