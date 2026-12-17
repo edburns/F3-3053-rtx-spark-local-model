@@ -17,7 +17,8 @@ param(
     [string]$LogRoot = (Join-Path $env:LOCALAPPDATA 'Qwen27bBench'),
     [ValidateRange(1, 65535)][int]$Port = 8080,
     [ValidateRange(10, 900)][int]$StartupTimeoutSec = 180,
-    [switch]$TraceBackends
+    [switch]$TraceBackends,
+    [switch]$GpuTokenEmbeddings
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,6 +57,9 @@ $serverArgs = @('-m', ('"{0}"' -f $model), '-c', $contextLength, '-ngl', '99', '
     '-ctk', 'q8_0', '-ctv', 'q8_0', '-b', '512', '-ub', '256', '-np', '1', '--no-mmap',
     '--spec-type', 'draft-mtp', '--spec-draft-n-max', '3', '--spec-draft-backend-sampling',
     '-ctkd', 'q8_0', '-ctvd', 'q8_0', '--jinja', '--host', '127.0.0.1', '--port', $Port, '--log-verbosity', $logVerbosity)
+if ($GpuTokenEmbeddings) {
+    $serverArgs += @('--override-tensor', '^token_embd[.]weight$=CUDA0')
+}
 $run = [ordered]@{
     machine = $env:COMPUTERNAME
     started_at = (Get-Date).ToString('o')
@@ -63,6 +67,7 @@ $run = [ordered]@{
     base_url = $baseUrl
     context_tokens = $contextLength
     trace_backends = $TraceBackends.IsPresent
+    gpu_token_embeddings_requested = $GpuTokenEmbeddings.IsPresent
     executable = $server
     arguments = $serverArgs
 }
