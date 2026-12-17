@@ -122,7 +122,8 @@ try {
     $run | ConvertTo-Json | Set-Content -LiteralPath $runPath
     $ready = $true
     Write-Host "Ready: $contextLength tokens, $($run.gpu_offload) (PID $($proc.Id))."
-    Write-Host "Benchmark: .\scripts\measure-27b-128k.ps1 -RunDirectory '$runDir'"
+    $benchmark = (Join-Path $PSScriptRoot 'measure-27b-128k.ps1').Replace("'", "''")
+    Write-Host "Benchmark: & '$benchmark' -RunDirectory '$($runDir.Replace("'", "''"))'"
     Write-Host "When finished: Stop-Process -Id $($proc.Id)"
 } catch {
     $_.Exception.Message | Add-Content -LiteralPath $setupLog

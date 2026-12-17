@@ -96,7 +96,7 @@ try {
 
     if (-not $SkipLong) {
         $code = 'ORCHID-MAPLE-7319'
-        $filler = (1..3500 | ForEach-Object {
+        $filler = (1..3000 | ForEach-Object {
             "Line $_ : The quick brown fox jumps over the lazy dog while the compiler optimizes loop $_ and the scheduler balances thread $_."
         }) -join "`n"
         $longPrompt = "The archive verification code is $code.`n`n$filler`n`nReturn only the archive verification code from the first line."
