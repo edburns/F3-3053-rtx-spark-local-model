@@ -3,7 +3,7 @@
 .SYNOPSIS
     Starts a separate Copilot BYOK session against the Spark on a trusted LAN.
 .DESCRIPTION
-    Run on the desktop after start-27b-64k-llama.ps1 -Lan on the Spark.
+    Run on the desktop after starting the 64K or 128K profile with -Lan on the Spark.
     Load the same QWEN_LAN_API_KEY on this desktop. Supply the Spark run
     directory as seen over the share, without first running any inference
     against this fresh server. The LAN uses authenticated but unencrypted HTTP.
@@ -23,9 +23,9 @@ if (-not $CopilotPath) {
 $serverDir = (Get-Item -LiteralPath $ServerRunDirectory).FullName
 $server = Get-Content -LiteralPath (Join-Path $serverDir 'run.json') -Raw | ConvertFrom-Json
 if ($server.machine -eq $env:COMPUTERNAME -or -not $server.server_pid -or -not $server.lan -or $server.trace_backends -or
-    $server.context_tokens -ne 65536 -or $server.kv_type -ne 'q8_0' -or
+    $server.context_tokens -notin 65536, 131072 -or $server.kv_type -ne 'q8_0' -or
     $server.speculation -ne 'draft-mtp' -or $server.micro_batch_size -ne 256 -or -not $server.gpu_token_embeddings_requested) {
-    throw 'Use a fresh 64K llama.cpp -Lan run directory from the Spark with the benchmark tuning.'
+    throw 'Use a fresh 64K or 128K llama.cpp -Lan run directory from the Spark with the benchmark tuning.'
 }
 $baseUri = [uri]$server.base_url
 if (-not $baseUri.IsAbsoluteUri -or $baseUri.Scheme -ne 'http' -or $baseUri.HostNameType -ne 'IPv4' -or
