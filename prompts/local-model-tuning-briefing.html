@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>128K/256K context: tuning briefing</title>
+<style>
+:root { --bg:#fbfaf7; --fg:#1f2328; --muted:#5b636e; --rule:#d9dde3; --card:#fff; --code-bg:#f2f3f5; --accent:#0b5cad; --ok:#1a7f37; --bad:#b42318; --warn:#9a6700; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171a; --fg:#e6e8eb; --muted:#9aa3ad; --rule:#30353c; --card:#1c1f23; --code-bg:#23272d; --accent:#6cb6ff; --ok:#4ac26b; --bad:#ff7b72; --warn:#d4a72c; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+main { max-width:880px; margin:0 auto; padding:32px 16px 64px; }
+h1 { font-size:1.9rem; line-height:1.2; margin:0 0 6px; }
+h2 { font-size:1.3rem; margin:40px 0 10px; padding-top:12px; border-top:1px solid var(--rule); }
+h3 { font-size:1.05rem; margin:24px 0 8px; }
+p, li { margin:6px 0; }
+.meta { color:var(--muted); font-size:.92rem; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size:.86rem; }
+code { background:var(--code-bg); padding:1px 5px; border-radius:4px; overflow-wrap:anywhere; }
+pre { background:var(--code-bg); padding:12px 14px; border-radius:6px; overflow-x:auto; line-height:1.45; }
+pre code { background:none; padding:0; }
+.table-wrap { overflow-x:auto; margin:10px 0; }
+table { border-collapse:collapse; width:100%; font-size:.92rem; }
+th, td { border:1px solid var(--rule); padding:6px 8px; text-align:left; vertical-align:top; }
+th { background:var(--code-bg); }
+.ok { color:var(--ok); font-weight:600; }
+.bad { color:var(--bad); font-weight:600; }
+.callout { background:var(--card); border:1px solid var(--rule); border-left:4px solid var(--accent); padding:12px 16px; border-radius:0; margin:14px 0; }
+.callout.warn { border-left-color:var(--warn); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Getting past 64K: tuning briefing</h1>
+<p class="meta">For a new chat about the hands-on work. Distilled from Ed Burns' chat with Claude on December 7, 2026 (Jira F3-3055; parent F3-3053; John Davies' advice in F3-3054). Builds on the November briefing (<code>qwen27b-128k-briefing.html</code>) and replaces its memory analysis, which section 6 corrects. A separate learning briefing covers teaching.</p>
+
+<div class="callout">
+<strong>Where things stand:</strong> <code>qwen3.6:27b</code> Q4_K_M now <strong>loads at 128K</strong> on <code>WIN-A5LS2VOQT67</code>, by running Ollama's bundled <code>llama-server.exe</code> directly, without the vision projector, using K q8_0 / V q4_0. Speed is <strong>not yet good</strong>: 5 tokens/s against 21–30 under Ollama. All the speed tests ran <strong>on battery</strong>, which is the leading suspect. Ed will use the laptop as a dedicated model server (nothing else running), shared over the LAN.
+</div>
+
+<h2>1. Next steps, in order</h2>
+<ol>
+<li><strong>Raise the GPU memory allocation to 16 GB.</strong> In the NVIDIA app: System → Advanced → GPU Settings → <em>GPU Memory Allocation (GB)</em>. Currently 14.50, maximum 16, 0.5 GB steps, takes effect on restart. Ed decided to use the maximum, since the machine will only run the model. Undo it by moving the slider back and restarting.</li>
+<li><strong>Restart, plug in, and record the starting figures</strong> (commands in section 3). The prediction comes from the inferred half-RAM rule in section 5: about 16,300 MiB dedicated, about 22,900 MiB available to llama-server, about 14.9 GB visible to Windows.</li>
+<li><strong>Re-test 128K speed on wall power.</strong> If it's close to Ollama's 21–30 tokens/s, the battery was the cause. If it's still about 5, compare with Ollama itself on wall power before suspecting anything else.</li>
+<li><strong>Try 256K</strong> with K q4_0 / V q4_0 (command in section 3). Expect about 21,900 MiB needed against about 22,900 available.</li>
+<li><strong>Set up LAN serving</strong> (section 7), then point Copilot CLI at it and test tool calls end to end.</li>
+<li>Rewrite the scripts (<code>start-27b-64k.ps1</code>, <code>copilot-local.ps1</code>, <code>copilot-remote.ps1</code>, <code>show-local-model-activity.ps1</code>) for llama-server.</li>
+</ol>
+
+<h2>2. Key discoveries on December 7</h2>
+<ul>
+<li>Ollama 0.32.3 ships a real <code>llama-server.exe</code> (22 KB launcher plus DLLs) at <code>C:\Users\edburns\AppData\Local\Programs\Ollama\lib\ollama\</code>. It can be run directly; nothing needs building.</li>
+<li>Its CUDA backend (<code>lib\ollama\cuda_v13\ggml-cuda.dll</code>) is <strong>not found through PATH</strong>. Without <code>GGML_BACKEND_PATH</code> pointing at it, llama-server says "no usable GPU found" and loads onto the CPU.</li>
+<li>Ollama's model files are normal GGUF files in <code>.ollama\models\blobs</code>. The manifest says which file is which.</li>
+<li>Ollama starts llama-server with <code>--no-mmap</code> (logged as <code>reason=windows_cuda</code>) and MTP flags. Leaving out <code>--no-mmap</code> made the first direct run about 10× slower (2.5 tokens/s).</li>
+<li>Model placement is identical under Ollama and run directly: 66/66 layers on the GPU, 15,364 MiB of weights on the GPU, 682 MiB host buffer.</li>
+<li>MSI Center refuses to run ("This model is not supported") because the firmware model field is "To be filled by O.E.M.". The GPU memory setting is in the <strong>NVIDIA app</strong> instead.</li>
+<li>NVIDIA app: driver preference set to Studio. <strong>Driver 621.47 was offered and deliberately not installed</strong>, to keep 616.62 / CUDA 13.4 fixed during testing. "GPU App Prioritization" (needs 621.47) changes time-sharing, not memory, and doesn't matter on a dedicated server.</li>
+</ul>
+
+<h2>3. Commands that work</h2>
+<h3>Set up a PowerShell window (needed again after every restart)</h3>
+<pre><code>$server = 'C:\Users\edburns\AppData\Local\Programs\Ollama\lib\ollama\llama-server.exe'
+$model  = 'C:\Users\edburns\.ollama\models\blobs\sha256-415aad607fc297a2ad84cda238febbde295f49f17c17ad7784e2246060fb06d0'
+$env:GGML_BACKEND_PATH = 'C:\Users\edburns\AppData\Local\Programs\Ollama\lib\ollama\cuda_v13\ggml-cuda.dll'
+Get-Process ollama, llama-server -ErrorAction SilentlyContinue | Stop-Process -Force</code></pre>
+
+<h3>Starting figures</h3>
+<pre><code>nvidia-smi --query-gpu=memory.total --format=csv
+&amp; $server --list-devices
+(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1MB</code></pre>
+<p>Before any change: 14,784 MiB dedicated; <code>CUDA0 ... (22385 MiB, 22185 MiB free)</code>; 16.4 GB visible to Windows.</p>
+
+<h3>128K (loads)</h3>
+<pre><code>&amp; $server -m $model -c 131072 -ngl 99 -fa on -ctk q8_0 -ctv q4_0 -b 512 -ub 512 -np 1 --no-mmap `
+    --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-backend-sampling `
+    --jinja --host 127.0.0.1 --port 8080 --log-verbosity 4 *&gt; "$env:TEMP\ls128k.log"</code></pre>
+<p>Loading takes about 40 seconds. The console stays quiet because output goes to the file.</p>
+
+<h3>256K attempt (not yet run)</h3>
+<pre><code>&amp; $server -m $model -c 262144 -ngl 99 -fa on -ctk q4_0 -ctv q4_0 -b 512 -ub 512 -np 1 --no-mmap `
+    --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-backend-sampling `
+    --cache-type-k-draft q8_0 --cache-type-v-draft q8_0 `
+    --jinja --host 127.0.0.1 --port 8080 --log-verbosity 4 *&gt; "$env:TEMP\ls256k.log"</code></pre>
+<p>It's unconfirmed whether the <code>-draft</code> cache flags apply to MTP's built-in draft. If they're rejected, remove that line; the draft KV cache then stays f16 (1,024 MiB at 256K).</p>
+
+<h3>Health, context and speed checks (second window)</h3>
+<pre><code>Invoke-RestMethod http://127.0.0.1:8080/health          # 503 "Loading model" until ready, then status ok
+$p = Invoke-RestMethod http://127.0.0.1:8080/props
+"n_ctx: $($p.default_generation_settings.n_ctx)"
+
+$body = @{
+    messages = @(@{ role = 'user'; content = 'Explain unified memory in two sentences.' })
+    max_tokens = 200
+    chat_template_kwargs = @{ enable_thinking = $false }
+} | ConvertTo-Json -Depth 5
+$r = Invoke-RestMethod http://127.0.0.1:8080/v1/chat/completions -Method Post -ContentType 'application/json' -Body $body
+$r.timings | Format-List prompt_n, prompt_per_second, predicted_n, predicted_per_second</code></pre>
+
+<h3>Memory lines from a log</h3>
+<pre><code>$pat = 'offload|buffer size|CUDA0|CUDA_Host|layers|n_ctx|draft'
+Select-String -Path "$env:TEMP\ls128k.log" -Pattern $pat | Select-Object -First 40 | ForEach-Object { $_.Line }</code></pre>
+
+<h3>Which model file is which (works without the Ollama server)</h3>
+<pre><code>$models   = "$env:USERPROFILE\.ollama\models"
+$manifest = Get-Content "$models\manifests\registry.ollama.ai\library\qwen3.6\27b" -Raw | ConvertFrom-Json
+$manifest.layers | ForEach-Object { '{0,-45} {1,8:N2} GiB  {2}' -f $_.mediaType, ($_.size/1GB), (Join-Path "$models\blobs" ($_.digest -replace ':', '-')) }</code></pre>
+<p>Weights: <code>sha256-415aad60…</code> (15.68 GiB). Projector: <code>sha256-c24919d9…</code> (0.87 GiB, not used).</p>
+
+<h2>4. Measured results</h2>
+<div class="table-wrap"><table>
+<tr><th>Run (all on December 7, all on battery)</th><th>Result</th></tr>
+<tr><td>llama-server at 128K, no <code>GGML_BACKEND_PATH</code></td><td class="bad">No GPU found; fell back to the CPU (stopped)</td></tr>
+<tr><td>128K, CUDA, mmap on, no MTP</td><td>Loaded; <code>n_ctx</code> 131072; 14,569 of 14,784 MiB dedicated in use; 2.5 tokens/s generation, 13.5 tokens/s prompt</td></tr>
+<tr><td>128K, CUDA, <code>--no-mmap</code> + MTP</td><td>Loaded; 5.0 tokens/s generation, 12.8 tokens/s prompt (20-token prompt; not comparable with Ollama's figures for long prompts)</td></tr>
+</table></div>
+<h3>Ollama's own command line (from its log, November 28, 64K)</h3>
+<pre><code>llama-server.exe --model &lt;weights blob&gt; --port 51378 --host 127.0.0.1 --no-webui --offline -c 65536 -np 1
+  --log-verbosity 4 --no-log-prefix --no-log-timestamps --no-jinja --chat-template chatml
+  --mmproj &lt;projector blob&gt; --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-backend-sampling
+  --no-mmap --cache-type-k q8_0 --cache-type-v q8_0 --flash-attn on -b 512 -ub 512 --context-shift --keep 4</code></pre>
+<p>Ollama does its own templating (<code>--no-jinja --chat-template chatml</code>). Called directly, llama-server needs <code>--jinja</code> so Copilot's tool calls are handled.</p>
+
+<h2>5. Memory budget</h2>
+<div class="table-wrap"><table>
+<tr><th>Item (MiB)</th><th>Ollama 64K (measured)</th><th>Direct 128K (measured)</th><th>256K, K q8 / V q4 (derived)</th><th>256K, K q4 / V q4 (derived)</th></tr>
+<tr><td>Weights</td><td>15,364</td><td>15,364</td><td>15,364</td><td>15,364</td></tr>
+<tr><td>KV cache, main</td><td>2,176 (q8/q8)</td><td>3,328</td><td>6,656</td><td>4,608</td></tr>
+<tr><td>KV cache, MTP draft (f16)</td><td>256</td><td>512</td><td>1,024</td><td>1,024 (512 if draft q8 works)</td></tr>
+<tr><td>rs cache</td><td>599</td><td>599</td><td>599</td><td>599</td></tr>
+<tr><td>GPU compute buffers</td><td>about 530 (plus projector)</td><td>about 320</td><td>about 320</td><td>about 320</td></tr>
+<tr><td><strong>Total</strong></td><td></td><td><strong>about 20,100</strong></td><td><strong>about 23,960</strong></td><td><strong>about 21,900</strong></td></tr>
+<tr><td>Spare at 22,185 (now)</td><td></td><td class="ok">about 2,085</td><td class="bad">−1,780</td><td>about 270 (too tight)</td></tr>
+<tr><td>Spare at about 22,900 (slider at 16, predicted)</td><td></td><td class="ok">about 2,800</td><td class="bad">about −1,060</td><td class="ok">about 1,000</td></tr>
+</table></div>
+<ul>
+<li><strong>The half-RAM rule (inferred, to verify):</strong> GPU total ≈ dedicated + half of Windows' visible RAM. With 32 GB total, each +1 GB dedicated adds only about +0.5 GB to the GPU total. Today: 14.4 + 7.5 ≈ 21.9 GiB, which matches what Ollama and llama-server report.</li>
+<li><strong>Spare memory needed:</strong> about 1 GiB on an everyday laptop; about 500 MiB is reasonable on a dedicated server.</li>
+<li><strong>256K with John's K q8 / V q4 split</strong> would need, on top of the slider at 16: IQ4_XS weights (about 13,830 MiB; the file must still include the MTP layer) or dropping MTP (about −1 GiB, slower). K q4 costs quality exactly where long context matters (finding things far back).</li>
+<li>KV formula (checked against the November 8 GiB OOM): K bytes = tokens × 16 layers × 1,024 × bytes per number (f16 2, q8_0 1.0625, q4_0 0.5625). V has the same shape.</li>
+</ul>
+
+<h2>6. Corrections to the November briefing</h2>
+<ul>
+<li>The KV cache per token was underestimated by half. The 8 GiB failure at 256K f16 was <strong>K alone</strong>.</li>
+<li>Ollama's 128K failure was simply too little memory (q8/q8 KV of about 4.3 GiB plus the projector ≈ 22.5 GiB against 21.7), not a mystery about shared-memory borrowing.</li>
+<li>John's KV cache figure (about 3.2 GiB at 128K) was right. His point 1 (<code>OLLAMA_NUM_PARALLEL=1</code>) was already in place.</li>
+<li>The ~238 MiB checkpoint restore and slow new sessions are consistent with the fixed rs cache: recurrent state can only be restored from checkpoints.</li>
+</ul>
+
+<h2>7. LAN serving plan (not yet done)</h2>
+<ul>
+<li><code>--host 0.0.0.0</code> and <code>--api-key &lt;secret&gt;</code>. Unlike Ollama, llama-server can require a key.</li>
+<li>Port: either <code>--port 11434</code> with Ollama stopped (the existing firewall rule <code>Ollama-LAN-In-TCP</code> and the scripts' URLs still work), or add a matching firewall rule for 8080.</li>
+<li>Copilot BYOK: <code>COPILOT_PROVIDER_BASE_URL=http://&lt;host&gt;:&lt;port&gt;/v1</code>, <code>COPILOT_PROVIDER_API_KEY=&lt;secret&gt;</code>, <code>COPILOT_PROVIDER_MAX_OUTPUT_TOKENS=8192</code>, <code>COPILOT_PROVIDER_MAX_PROMPT_TOKENS</code> = context − 8192 (122,880 at 128K; 253,952 at 256K). llama-server serves one model, so it should accept whatever name <code>COPILOT_MODEL</code> sends. Confirm this.</li>
+</ul>
+
+<h2>8. Open questions</h2>
+<ul>
+<li>Does wall power bring generation speed back to Ollama's 21–30 tokens/s?</li>
+<li>Does the half-RAM rule hold after the slider change?</li>
+<li>Do <code>--cache-type-k-draft</code> / <code>--cache-type-v-draft</code> apply to the MTP draft?</li>
+<li>Sampling defaults: Ollama used top_k 20, top_p 0.95, temperature 1, min_p 0, presence penalty 0. Pass them explicitly (<code>--top-k 20 --top-p 0.95 --temp 1 --min-p 0</code>)?</li>
+<li>Thinking on/off: <code>chat_template_kwargs.enable_thinking</code> per request, or <code>--reasoning-budget 0</code> on the server.</li>
+<li>Tool calling through Copilot CLI against llama-server with <code>--jinja</code>: untested.</li>
+<li>Does <code>--cache-reuse</code> help new sessions on this hybrid model? It probably can't, because recurrent state can't be shifted. Test before relying on it.</li>
+<li>A possible single, short question for John: which platform and runtime does he use for "256K on 32 GB"?</li>
+</ul>
+
+<h2>9. Power on planes</h2>
+<p>On an Alaska 737-9 MAX (N953AK), the seat outlet charged a phone but not the laptop's 140 W MSI adapter. The likely cause is the outlet's overcurrent cutoff; seat power is often about 75 W per outlet, and possibly a shared budget per row. Don't use speed numbers measured on battery or seat power.</p>
+
+</main>
+</body>
+</html>
