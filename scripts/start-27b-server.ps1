@@ -21,14 +21,14 @@ param(
     [switch]$TraceBackends,
     [switch]$GpuTokenEmbeddings,
     [ValidateSet(64, 128, 256)][int]$MicroBatchSize = 256,
-    [switch]$EnableMtp
+    [ValidateSet('none', 'draft-mtp', 'ngram-mod')][string]$Speculation
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $profile = '{0}K' -f ($ContextLength / 1024)
 $kvType = if ($profile -eq '256K') { 'q4_0' } else { 'q8_0' }
-$mtp = $profile -ne '256K' -or $EnableMtp.IsPresent
+if (-not $Speculation) { $Speculation = if ($profile -eq '256K') { 'none' } else { 'draft-mtp' } }
 $cudaEmbeddings = $GpuTokenEmbeddings.IsPresent -or $profile -ne '128K'
 $server = Join-Path $OllamaDirectory 'lib\ollama\llama-server.exe'
 $cudaDir = Join-Path $OllamaDirectory 'lib\ollama\cuda_v13'
@@ -62,11 +62,12 @@ $logVerbosity = if ($TraceBackends) { '5' } else { '4' }
 $serverArgs = @('-m', ('"{0}"' -f $model), '-c', $contextLength, '-ngl', '99', '-fa', 'on',
     '-ctk', $kvType, '-ctv', $kvType, '-b', '512', '-ub', $MicroBatchSize, '-np', '1', '--no-mmap',
     '--jinja', '--host', '127.0.0.1', '--port', $Port, '--log-verbosity', $logVerbosity)
-if ($mtp) {
-    $serverArgs += @('--spec-type', 'draft-mtp', '--spec-draft-n-max', '3', '--spec-draft-backend-sampling',
+$serverArgs += @('--spec-type', $Speculation)
+if ($Speculation -eq 'draft-mtp') {
+    $serverArgs += @('--spec-draft-n-max', '3', '--spec-draft-backend-sampling',
         '-ctkd', 'q8_0', '-ctvd', 'q8_0')
-} else {
-    $serverArgs += @('--spec-type', 'none')
+} elseif ($Speculation -eq 'ngram-mod') {
+    $serverArgs += @('--spec-ngram-mod-n-min', '1', '--spec-ngram-mod-n-max', '3', '--spec-ngram-mod-n-match', '3')
 }
 if ($cudaEmbeddings) {
     $serverArgs += @('--override-tensor', '^token_embd[.]weight$=CUDA0')
@@ -80,7 +81,8 @@ $run = [ordered]@{
     trace_backends = $TraceBackends.IsPresent
     gpu_token_embeddings_requested = $cudaEmbeddings
     kv_type = $kvType
-    mtp = $mtp
+    mtp = $Speculation -eq 'draft-mtp'
+    speculation = $Speculation
     micro_batch_size = $MicroBatchSize
     executable = $server
     arguments = $serverArgs

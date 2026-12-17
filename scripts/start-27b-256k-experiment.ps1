@@ -1,19 +1,21 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-    Tests whether MTP fits at 256K with a smaller micro-batch.
+    Tests speculative decoding strategies at 256K.
 .DESCRIPTION
     Keeps the baseline's q4_0 main KV and CUDA embeddings. Defaults to a
     micro-batch of 128 and uses q8_0 for both sides of the MTP draft KV.
-    Try -MicroBatchSize 64 after an out-of-memory failure. Use -NoMtp to
-    compare with MTP off at the same micro-batch size.
+    Use -Ngram to propose tokens from matching prefixes without a draft
+    model context, or -NoMtp to disable speculation for comparison.
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Mtp')]
 param(
     [ValidateSet(64, 128, 256)][int]$MicroBatchSize = 128,
-    [switch]$NoMtp,
+    [Parameter(ParameterSetName = 'NoMtp')][switch]$NoMtp,
+    [Parameter(ParameterSetName = 'Ngram')][switch]$Ngram,
     [switch]$TraceBackends
 )
 
+$speculation = if ($Ngram) { 'ngram-mod' } elseif ($NoMtp) { 'none' } else { 'draft-mtp' }
 & (Join-Path $PSScriptRoot 'start-27b-server.ps1') -ContextLength 262144 `
-    -MicroBatchSize $MicroBatchSize -EnableMtp:(-not $NoMtp) -TraceBackends:$TraceBackends
+    -MicroBatchSize $MicroBatchSize -Speculation $speculation -TraceBackends:$TraceBackends
