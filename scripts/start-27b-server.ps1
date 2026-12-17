@@ -19,14 +19,16 @@ param(
     [ValidateRange(1, 65535)][int]$Port = 8080,
     [ValidateRange(10, 900)][int]$StartupTimeoutSec = 180,
     [switch]$TraceBackends,
-    [switch]$GpuTokenEmbeddings
+    [switch]$GpuTokenEmbeddings,
+    [ValidateSet(64, 128, 256)][int]$MicroBatchSize = 256,
+    [switch]$EnableMtp
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $profile = '{0}K' -f ($ContextLength / 1024)
 $kvType = if ($profile -eq '256K') { 'q4_0' } else { 'q8_0' }
-$mtp = $profile -ne '256K'
+$mtp = $profile -ne '256K' -or $EnableMtp.IsPresent
 $cudaEmbeddings = $GpuTokenEmbeddings.IsPresent -or $profile -ne '128K'
 $server = Join-Path $OllamaDirectory 'lib\ollama\llama-server.exe'
 $cudaDir = Join-Path $OllamaDirectory 'lib\ollama\cuda_v13'
@@ -58,7 +60,7 @@ $runPath = Join-Path $runDir 'run.json'
 $baseUrl = "http://127.0.0.1:$Port"
 $logVerbosity = if ($TraceBackends) { '5' } else { '4' }
 $serverArgs = @('-m', ('"{0}"' -f $model), '-c', $contextLength, '-ngl', '99', '-fa', 'on',
-    '-ctk', $kvType, '-ctv', $kvType, '-b', '512', '-ub', '256', '-np', '1', '--no-mmap',
+    '-ctk', $kvType, '-ctv', $kvType, '-b', '512', '-ub', $MicroBatchSize, '-np', '1', '--no-mmap',
     '--jinja', '--host', '127.0.0.1', '--port', $Port, '--log-verbosity', $logVerbosity)
 if ($mtp) {
     $serverArgs += @('--spec-type', 'draft-mtp', '--spec-draft-n-max', '3', '--spec-draft-backend-sampling',
@@ -79,6 +81,7 @@ $run = [ordered]@{
     gpu_token_embeddings_requested = $cudaEmbeddings
     kv_type = $kvType
     mtp = $mtp
+    micro_batch_size = $MicroBatchSize
     executable = $server
     arguments = $serverArgs
 }
