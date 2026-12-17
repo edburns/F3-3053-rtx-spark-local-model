@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>20261217-F3-3053-qwen27b-64-128-256-comparison.html</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17243b;
+      --muted: #475672;
+      --accent: #14594e;
+      --line: #cdd8e4;
+      --paper: #fff;
+      --wash: #eff4f9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--wash);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    main { max-width: 72rem; margin: auto; padding: 2rem clamp(1rem, 4vw, 3rem); }
+    header {
+      padding: clamp(1.5rem, 5vw, 3rem);
+      border-radius: 1rem;
+      background: #10233d;
+      color: #fff;
+    }
+    header p { color: #cce4ed; }
+    .eyebrow { font-size: .85rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+    h1 { font-size: clamp(1.9rem, 5vw, 3.2rem); line-height: 1.12; margin: .4rem 0 .75rem; }
+    h2 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 .75rem; }
+    h3 { font-size: 1.07rem; margin: 0 0 .4rem; }
+    p { margin: .55rem 0; }
+    section {
+      margin-top: 1.25rem;
+      padding: clamp(1rem, 3vw, 1.75rem);
+      border: 1px solid var(--line);
+      border-radius: .85rem;
+      background: var(--paper);
+    }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; margin: 1rem 0; }
+    .cards article { padding: .9rem; border: 1px solid var(--line); border-radius: .6rem; }
+    .cards h3 { color: var(--accent); }
+    .callout { border-left: .3rem solid var(--accent); background: #eaf5f1; padding: .75rem 1rem; }
+    .table-scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: .92rem; font-variant-numeric: tabular-nums; }
+    caption { text-align: left; font-weight: 700; padding: .5rem 0; }
+    th, td { padding: .55rem .65rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th { background: var(--wash); vertical-align: bottom; }
+    tbody tr:nth-child(even) { background: #f7f9fc; }
+    small, .note { color: var(--muted); font-size: .9rem; }
+    ol, ul { padding-left: 1.5rem; }
+    li + li { margin-top: .35rem; }
+    code { font-size: .9em; }
+    @media print {
+      body, header { background: #fff; color: #111; }
+      header p { color: #333; }
+      main { max-width: none; padding: 0; }
+      section, header { padding: .8rem; }
+      h2, h3 { break-after: avoid; }
+      tr, .cards article { break-inside: avoid; }
+      th, td { white-space: normal; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">F3-3053 &middot; December 17, 2026 &middot; Final report</p>
+    <h1>Qwen 27B: 64K, 128K, and 256K context comparison</h1>
+    <p>Local inference on an RTX Spark, measured with GitHub Copilot over a trusted LAN and with standalone long-context tests.</p>
+  </header>
+
+  <section aria-labelledby="summary">
+    <h2 id="summary">Executive summary</h2>
+    <p>A context window is how much information the model can consider at once, including instructions, conversation history, source material, and its reply. A larger window lets users bring more material into one session; it does not make the same reply arrive faster.</p>
+    <div class="cards">
+      <article>
+        <h3>64K &middot; Enough for smaller jobs</h3>
+        <p>Suitable when the conversation and source material fit comfortably. The tested Copilot session already used about 42K tokens on its first turn, so there was less room for additional material. No meaningful speed advantage over 128K was measured on that workload.</p>
+      </article>
+      <article>
+        <h3>128K &middot; Recommended default</h3>
+        <p>Twice the room of 64K with essentially the same first-response wait on the tested Copilot workload. A standalone test also retrieved the correct answer from a 114K-token input. This is the best balance of room and responsiveness on this machine.</p>
+      </article>
+      <article>
+        <h3>256K &middot; Use for larger jobs</h3>
+        <p>Fits substantially more material, but replies streamed about 25&ndash;32% slower on the same Copilot workload. Loading a near-full input took nearly 13 minutes in a standalone test. Use 256K when keeping the extra material together is worth the wait.</p>
+      </article>
+    </div>
+    <p class="callout"><strong>Decision:</strong> Use 128K for everyday work. Use 256K without n-gram speculation when a job needs the extra room. N-gram improved a repetitive synthetic test but did not improve the real Copilot session.</p>
+  </section>
+
+  <section aria-labelledby="copilot">
+    <h2 id="copilot">Real Copilot sessions over the LAN</h2>
+    <p>Each run started with an unused server and a fresh Copilot session. The first request sent about 42K input tokens, including Copilot's own context. The follow-up reused about 99.4% of its input, so it began streaming in roughly one second instead of 76&ndash;79 seconds.</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Copilot timing comparison">
+      <table>
+        <caption>Same two-turn workload on each profile</caption>
+        <thead>
+          <tr><th scope="col">Profile</th><th scope="col">Cold input<br>tokens</th><th scope="col">Cold prefill<br>tok/s</th><th scope="col">Cold first<br>chunk (s)</th><th scope="col">Cold generation<br>tok/s</th><th scope="col">Follow-up new<br>/ reused tokens</th><th scope="col">Follow-up first<br>chunk (s)</th><th scope="col">Follow-up generation<br>tok/s</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">64K</th><td>41,979</td><td>534.95</td><td>78.75</td><td>17.11</td><td>253 / 41,975</td><td>1.22</td><td>17.85</td></tr>
+          <tr><th scope="row">128K</th><td>41,971</td><td>536.70</td><td>78.56</td><td>18.98</td><td>253 / 41,967</td><td>1.24</td><td>15.84</td></tr>
+          <tr><th scope="row">256K baseline</th><td>41,971</td><td>557.59</td><td>75.50</td><td>12.90</td><td>251 / 41,967</td><td>1.07</td><td>12.93</td></tr>
+          <tr><th scope="row">256K n-gram</th><td>41,977</td><td>556.03</td><td>75.81</td><td>11.95</td><td>245 / 41,973</td><td>1.03</td><td>12.56</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><strong>What changed:</strong> A bigger configured window did not increase the initial wait for this fixed-size workload. The 256K profiles took longer to write the answer once streaming began. N-gram accepted only 10 of 20 proposed tokens on the first turn and 20 of 33 on the follow-up; it was about 7% and 3% slower than the 256K baseline, respectively.</p>
+    <p class="note"><strong>How to read the numbers:</strong> Prefill is server-side input processing; generation is server-side output speed. First chunk is Copilot's wall-clock wait for the first streamed chunk, not time to the complete answer. The first histogram snapshot had one sample, and the final two-sample snapshot captured both turns. Repeated snapshots were not counted as additional requests. Each profile was measured in one two-turn session; small differences are not evidence of a stable lead.</p>
+  </section>
+
+  <section aria-labelledby="standalone">
+    <h2 id="standalone">Standalone capacity and speed</h2>
+    <p>All four profiles retrieved the correct marker at the tested input length. These runs show what happens when the added capacity is actually used. Their longer prompts are not the same size, so this is not a context-size-only speed comparison.</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Standalone throughput and retrieval comparison">
+      <table>
+        <caption>Direct llama.cpp benchmark; no Copilot or LAN overhead</caption>
+        <thead>
+          <tr><th scope="col">Profile</th><th scope="col">Short generation<br>median (tok/s)</th><th scope="col">Retrieval input<br>tokens</th><th scope="col">Long prefill<br>tok/s</th><th scope="col">Long prefill<br>(approx.)</th><th scope="col">Long reply<br>tok/s</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">64K</th><td>25.9</td><td>55,220</td><td>504.1</td><td>1m 50s</td><td>26.4</td></tr>
+          <tr><th scope="row">128K</th><td>26.2</td><td>113,720</td><td>402.4</td><td>4m 43s</td><td>17.1</td></tr>
+          <tr><th scope="row">256K baseline</th><td>15.7</td><td>234,620</td><td>302.9</td><td>12m 55s</td><td>8.1</td></tr>
+          <tr><th scope="row">256K n-gram</th><td>23.3</td><td>234,620</td><td>302.9</td><td>12m 55s</td><td>9.5</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The short median is from three 256-output-token trials using the same 30-token prompt. With n-gram, the three trials rose from 15.7 to 23.3 to 28.6 tok/s as more proposed tokens were accepted. The first trial did not beat the baseline, and n-gram did not reduce long-input loading time.</p>
+    <p class="note">Long prefill time is calculated as input tokens divided by measured prefill throughput. Long replies were 12 tokens; their rates are retrieval observations, not estimates of sustained chat output.</p>
+  </section>
+
+  <section aria-labelledby="method">
+    <h2 id="method">Method, constraints, and scope</h2>
+    <ul>
+      <li><strong>Hardware and model:</strong> Windows 11 ARM64 RTX Spark with 32 GB unified memory, running the same Qwen3.6 27B <code>Q4_K_M</code> GGUF directly in llama.cpp. Copilot CLI used the model from a separate Windows desktop over authenticated HTTP on a trusted LAN.</li>
+      <li><strong>Comparable settings:</strong> All measured profiles used CUDA token embeddings, Flash Attention, a 512-token batch, a 256-token micro-batch, and one slot. Exact context sizes were 65,536, 131,072, and 262,144 tokens. Copilot reserved 8,192 tokens for generation.</li>
+      <li><strong>Settings that differ:</strong> 64K and 128K used <code>q8_0</code> key/value caches and MTP draft speculation. Both 256K profiles used smaller <code>q4_0</code> caches. The baseline disabled speculation; the experiment enabled <code>ngram-mod</code>. MTP still ran out of CUDA memory allocating its second compute buffer at micro-batches of 128 and 64. The results compare configurations that fit, not the isolated effects of the window, cache precision, or MTP.</li>
+      <li><strong>GPU evidence:</strong> Startup logs reported 66/66 layers offloaded. Separate short scheduler traces for all four profiles also showed CUDA token embeddings and zero CPU compute nodes in the sampled graphs. Tracing was off for timing runs; these samples are not a full-session proof.</li>
+      <li><strong>Capacity limit of this evaluation:</strong> The live Copilot sessions did not send an input above 128K. The 234,620-token result verifies standalone retrieval, not near-full-window Copilot latency or broad answer quality. Validate a representative input above 128K in Copilot before relying on 256K for that workload.</li>
+    </ul>
+    <h3>Fixed Copilot prompts</h3>
+    <ol>
+      <li>In about 120 words, explain how a KV cache accelerates transformer inference. Do not use tools.</li>
+      <li>Using your previous explanation, compare prefill and generation in three bullet points. Do not use tools.</li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="evidence">
+    <h2 id="evidence">Evidence index</h2>
+    <p class="note">Directory IDs in <code>Qwen27bBench</code> on the Spark and <code>Qwen27bBench\copilot</code> on the desktop. The report includes the results directly and needs no external files to render.</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Benchmark artifact directory IDs">
+      <table>
+        <thead><tr><th scope="col">Profile</th><th scope="col">Spark standalone benchmark</th><th scope="col">Spark scheduler trace</th><th scope="col">Desktop Copilot run</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">64K</th><td><code>20261217-114628-978</code></td><td><code>20261217-114216-118</code></td><td><code>20261217-134408-733</code></td></tr>
+          <tr><th scope="row">128K</th><td><code>20261217-105135-819</code></td><td><code>20261217-104811-826</code></td><td><code>20261217-135458-705</code></td></tr>
+          <tr><th scope="row">256K baseline</th><td><code>20261217-111651-930</code></td><td><code>20261217-111110-028</code></td><td><code>20261217-140504-574</code></td></tr>
+          <tr><th scope="row">256K n-gram</th><td><code>20261217-122507-279</code></td><td><code>20261217-122033-506</code></td><td><code>20261217-141257-364</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+</body>
+</html>
