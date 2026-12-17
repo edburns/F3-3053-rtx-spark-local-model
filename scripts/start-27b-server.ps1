@@ -75,7 +75,7 @@ $stderr = Join-Path $runDir 'server.stderr.log'
 $setupLog = Join-Path $runDir 'setup.log'
 $runPath = Join-Path $runDir 'run.json'
 $baseUrl = "http://${ListenAddress}:$Port"
-$logVerbosity = if ($lan) { '3' } elseif ($TraceBackends) { '5' } else { '4' }
+$logVerbosity = if ($TraceBackends) { '5' } else { '4' }
 $serverArgs = @('-m', ('"{0}"' -f $model), '-c', $contextLength, '-ngl', '99', '-fa', 'on',
     '-ctk', $kvType, '-ctv', $kvType, '-b', '512', '-ub', $MicroBatchSize, '-np', '1', '--no-mmap',
     '--jinja', '--host', $ListenAddress, '--port', $Port, '--log-verbosity', $logVerbosity)
@@ -133,7 +133,10 @@ try {
     }
 
     if ($TraceBackends) { $env:GGML_SCHED_DEBUG = '2' }
-    if ($lan) { $env:LLAMA_API_KEY = $env:QWEN_LAN_API_KEY }
+    if ($lan) {
+        # This build logs only a count for multiple entries, not the key suffix. Both entries accept the same key.
+        $env:LLAMA_API_KEY = "$env:QWEN_LAN_API_KEY,$env:QWEN_LAN_API_KEY"
+    }
     $proc = Start-Process -FilePath $server -ArgumentList $serverArgs -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $env:LLAMA_API_KEY = $previousApiKey
