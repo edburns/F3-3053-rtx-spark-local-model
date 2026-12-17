@@ -21,7 +21,8 @@ param(
     [switch]$TraceBackends,
     [switch]$GpuTokenEmbeddings,
     [ValidateSet(64, 128, 256)][int]$MicroBatchSize = 256,
-    [ValidateSet('none', 'draft-mtp', 'ngram-mod')][string]$Speculation
+    [ValidateSet('none', 'draft-mtp', 'ngram-mod')][string]$Speculation,
+    [ValidateSet('qwen3.6:27b')][string]$ModelAlias
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,6 +64,7 @@ $serverArgs = @('-m', ('"{0}"' -f $model), '-c', $contextLength, '-ngl', '99', '
     '-ctk', $kvType, '-ctv', $kvType, '-b', '512', '-ub', $MicroBatchSize, '-np', '1', '--no-mmap',
     '--jinja', '--host', '127.0.0.1', '--port', $Port, '--log-verbosity', $logVerbosity)
 $serverArgs += @('--spec-type', $Speculation)
+if ($ModelAlias) { $serverArgs += @('--alias', $ModelAlias) }
 if ($Speculation -eq 'draft-mtp') {
     $serverArgs += @('--spec-draft-n-max', '3', '--spec-draft-backend-sampling',
         '-ctkd', 'q8_0', '-ctvd', 'q8_0')
