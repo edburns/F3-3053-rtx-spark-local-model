@@ -16,7 +16,8 @@ param(
     [string]$ModelsDirectory = (Join-Path $HOME '.ollama\models'),
     [string]$LogRoot = (Join-Path $env:LOCALAPPDATA 'Qwen27bBench'),
     [ValidateRange(1, 65535)][int]$Port = 8080,
-    [ValidateRange(10, 900)][int]$StartupTimeoutSec = 180
+    [ValidateRange(10, 900)][int]$StartupTimeoutSec = 180,
+    [switch]$TraceBackends
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +61,7 @@ $run = [ordered]@{
     model = 'qwen3.6:27b Q4_K_M'
     base_url = $baseUrl
     context_tokens = $contextLength
+    trace_backends = $TraceBackends.IsPresent
     executable = $server
     arguments = $serverArgs
 }
@@ -70,6 +72,7 @@ $proc = $null
 $ready = $false
 $previousPath = $env:PATH
 $previousBackend = $env:GGML_BACKEND_PATH
+$previousSchedulerDebug = $env:GGML_SCHED_DEBUG
 try {
     $os = Get-CimInstance Win32_OperatingSystem
     "Windows visible/free RAM (GiB): {0:N2}/{1:N2}" -f ($os.TotalVisibleMemorySize / 1MB), ($os.FreePhysicalMemory / 1MB) |
@@ -87,6 +90,7 @@ try {
         throw 'llama-server did not list CUDA0. Check the GPU driver and CUDA DLLs.'
     }
 
+    if ($TraceBackends) { $env:GGML_SCHED_DEBUG = '2' }
     $proc = Start-Process -FilePath $server -ArgumentList $serverArgs -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $deadline = (Get-Date).AddSeconds($StartupTimeoutSec)
@@ -122,8 +126,9 @@ try {
     $run | ConvertTo-Json | Set-Content -LiteralPath $runPath
     $ready = $true
     Write-Host "Ready: $contextLength tokens, $($run.gpu_offload) (PID $($proc.Id))."
-    $benchmark = (Join-Path $PSScriptRoot 'measure-27b-128k.ps1').Replace("'", "''")
-    Write-Host "Benchmark: & '$benchmark' -RunDirectory '$($runDir.Replace("'", "''"))'"
+    $scriptName = if ($TraceBackends) { 'measure-27b-backends.ps1' } else { 'measure-27b-128k.ps1' }
+    $benchmark = (Join-Path $PSScriptRoot $scriptName).Replace("'", "''")
+    Write-Host "Eval: & '$benchmark' -RunDirectory '$($runDir.Replace("'", "''"))'"
     Write-Host "When finished: Stop-Process -Id $($proc.Id)"
 } catch {
     $_.Exception.Message | Add-Content -LiteralPath $setupLog
@@ -131,5 +136,6 @@ try {
 } finally {
     $env:PATH = $previousPath
     $env:GGML_BACKEND_PATH = $previousBackend
+    $env:GGML_SCHED_DEBUG = $previousSchedulerDebug
     if (-not $ready -and $proc -and -not $proc.HasExited) { $proc.Kill() }
 }
